@@ -26,3 +26,6 @@ mod/**/*.log
 
 # 루트에 따로 있는 작업 파일 (mod/PotatoDonation/MessageFeed.cs가 실제 소스)
 /MessageFeed.cs
+
+# 위키 올리기용 별도 git 폴더 (gh-pages 브랜치, wiki/publish-wiki.ps1이 만든다)
+wiki/publish/

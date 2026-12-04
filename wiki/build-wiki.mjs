@@ -4,7 +4,7 @@
 //   wiki/index.html     후원 개수별 효과, 룰렛 칸, 설치·키 안내
 //   privacy/index.html  개인정보처리방침 (docs/privacy-policy.html 복사)
 //   index.html          /wiki/ 로 이동
-// 같은 폴더를 Caddy(https://potatopleasesoop.kro.kr/wiki/)와 GitHub Pages(.github/workflows/wiki.yml)가 그대로 공개한다.
+// 같은 폴더를 Caddy(https://potatopleasesoop.kro.kr/wiki/)가 공개하고, 위키_GitHub_올리기.bat이 GitHub Pages(gh-pages 브랜치)에 올린다.
 // 보상표를 고치면 이 스크립트를 다시 실행한다 (감자서버_시작.bat이 켤 때마다 실행한다).
 import fs from 'node:fs';
 import path from 'node:path';

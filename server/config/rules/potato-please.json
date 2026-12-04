@@ -1,18 +1,10 @@
 {
-  // Potato Please 보상표. 파일 이름(potato-please)이 게임 ID다. 고치면 재시작 없이 다음 후원부터 반영된다.
-  // 시간 단위는 초, factor는 배수(0.4 = 40% 속도), percent는 다 깎은 감자 수 기준 %, amount는 루블.
-  //
-  // effects = 룰렛 칸에 들어가는 효과 목록. 별풍선 개수가 없어서 직접 쏴서는 터지지 않는다.
-  //   이름이 그대로 룰렛 칸 이름이 된다. 관리자 페이지의 "효과 테스트"로 하나씩 시험할 수 있다.
-  //   직접 쏴서도 터지게 하려면 rules에 { "kind": "balloon", "eq": 개수, "effect": "이름" } 한 줄을 넣는다.
-  // kind = 반응하는 후원 종류. 별풍선(balloon), 애드벌룬(adBalloon), 대결미션 별풍선(battleMission), 도전미션 별풍선(challengeMission)을
-  //   모두 같은 개수 기준으로 쓴다 (애드벌룬 N개 = 별풍선 N개). 미션 별풍선은 미션에 건 순간(SOOP 이벤트가 온 순간) 터진다.
-  //   구독(subscribe, subscribeRenew)·영상풍선·스티커는 넣지 않았다. 넣으려면 배열에 이름을 더한다.
   // rules = 별풍선 개수로 터지는 것. eq: 별풍선 개수가 정확히 이 값일 때만 발동. reward: 게임 모드(Effects.cs)의 효과 이름. params: 효과 설정.
+  
+  
   "effects": {
     // ── 방해 ──
 
-    // 감자 채팅: seconds초 동안 시청자가 채팅에 "감자"를 치면 채팅 1개당 감자가 늘어난다. 개수는 게임 단계에 따라 모드가 정한다.
     //   perChatIndoor  = 마당 문 해금 전(실내 바닥에 떨어짐) 채팅 1개당 감자 수
     //   perChatOutdoor = 마당 문 해금 후(마당 더미에 쌓임) 채팅 1개당 감자 수
     //   max = 이번 감자 채팅에서 받을 최대 채팅 수(0 = 제한 없음). perChat은 1로 둔다(서버는 채팅 수만 센다).
@@ -105,7 +97,7 @@
     { "kind": ["balloon", "adBalloon", "battleMission", "challengeMission"], "eq": 112, "reward": "vegetableOrder", "params": { "seconds": 300, "failIndoorMin": 10, "failIndoorMax": 50, "failOutdoorMin": 500, "failOutdoorMax": 1000, "hiddenChance": 1, "bossScale": 3.0, "bossReward": 0.1, "bossSeconds": 120 } },
 
     // 감자 채팅 (100개): 설정은 위 effects의 "감자 채팅"을 쓴다. 룰렛에는 없다.
-    { "kind": ["balloon", "adBalloon", "battleMission", "challengeMission"], "eq": 1, "effect": "감자 채팅" },
+    { "kind": ["balloon", "adBalloon", "battleMission", "challengeMission"], "eq": 100, "effect": "감자 채팅" },
 
     // 수호천사 (119개): 설정은 위 effects의 "수호천사"를 쓴다.
     { "kind": ["balloon", "adBalloon", "battleMission", "challengeMission"], "eq": 51, "effect": "수호천사" },
@@ -136,10 +128,17 @@
     // 랜덤 룰렛: 화면 가운데에서 룰렛이 spinSeconds초 돌다가 멈춘 칸의 효과를 받는다. 뽑기는 서버가 한다.
     //   title = 룰렛 제목. options: { "effect": "탈진" } = 위 effects 목록의 효과. 칸 이름도 "탈진".
     //   weight = 뽑힐 비율 (기본 1, 2면 두 배 잘 나옴). label = 룰렛 칸 이름을 따로 정할 때.
+
     // 방해 룰렛 (50개)
+    // { "kind": ["balloon", "adBalloon", "battleMission", "challengeMission"], "eq": 50, "reward": "roulette", "params": { "title": "방해 룰렛", "spinSeconds": 6, "options": [
+    //   { "effect": "탈진" }, { "effect": "빙글빙글" }, { "effect": "미끌손" },
+    //   { "effect": "정전" }, { "effect": "만취" }, { "effect": "고깔고깔 대작전" }, { "effect": "나는 토끼" }
+    // ] } }
+    
+    // 나린이 전용
     { "kind": ["balloon", "adBalloon", "battleMission", "challengeMission"], "eq": 50, "reward": "roulette", "params": { "title": "방해 룰렛", "spinSeconds": 6, "options": [
-      { "effect": "탈진" }, { "effect": "빙글빙글" }, { "effect": "미끌손" },
-      { "effect": "정전" }, { "effect": "만취" }, { "effect": "고깔고깔 대작전" }, { "effect": "나는 토끼" }
+      { "effect": "탈진" }, { "effect": "미끌손" },
+      { "effect": "정전" }, { "effect": "고깔고깔 대작전" }, { "effect": "나는 토끼" }
     ] } }
 
     // 도움 룰렛 (51개)
