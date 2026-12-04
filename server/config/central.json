@@ -1,0 +1,8 @@
+﻿{
+  // 스트리머 브라우저와 연결 페이지가 접속하는 이 서버의 주소(인증 도메인).
+  // SOOP 앱의 Redirect URL은 반드시 "<publicBaseUrl>/oauth/callback" 이어야 한다.
+  "publicBaseUrl": "https://potatopleasesoop.kro.kr",
+  // 서비스 운영 종료일 (개인정보처리방침의 운영 기간). 이 날짜(한국 시간)가 끝나면 서버가 스트리머 정보,
+  // 후원·작업 기록, 감사 로그를 자동으로 모두 파기한다. 운영을 연장하면 처리방침을 고치고 이 값을 바꾼다.
+  "serviceEndsAt": "2029-12-04"
+}

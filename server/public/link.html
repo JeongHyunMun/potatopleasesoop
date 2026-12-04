@@ -1,0 +1,122 @@
+﻿<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="robots" content="noindex">
+  <title>SOOP 연결 (게임용)</title>
+  <script src="https://static.sooplive.com/build/chat-sdk/sooplive-chat-sdk.js"></script>
+  <style>body{font-family:system-ui,sans-serif;background:#0e131b;color:#edf3fa;margin:16px;font-size:13px}</style>
+</head>
+<body>
+<div id="state">SOOP 연결 중…</div>
+<script>
+(() => {
+  // 게임 모드가 이 페이지를 연다. 세션 키는 주소의 # 뒤에 있어서 서버 로그에 남지 않는다.
+  const key = new URLSearchParams(location.hash.slice(1)).get('k') || '';
+  const instanceId = (crypto.randomUUID && crypto.randomUUID()) || String(Date.now()) + Math.random().toString(16).slice(2);
+  const setState = (m) => { document.getElementById('state').textContent = m; };
+  const log = (m) => console.log(`[SOOP 연결] ${m}`);
+
+  // SOOP 이벤트 action → 서버가 아는 후원 종류. count는 SUBSCRIBED 계열에는 없어서 1로 본다.
+  const KINDS = {
+    BALLOON_GIFTED: 'balloon', ADBALLOON_GIFTED: 'adBalloon', VIDEOBALLOON_GIFTED: 'videoBalloon', STICKER_GIFTED: 'sticker',
+    BATTLE_MISSION_GIFTED: 'battleMission', CHALLENGE_MISSION_GIFTED: 'challengeMission',
+    SUBSCRIBED: 'subscribe', SUBSCRIPTION_RENEWED: 'subscribeRenew'
+  };
+
+  let chat = null, state = 'idle', lastError = '', claimed = false, stopped = false, connecting = false;
+  // "감자" 채팅 수를 1초마다 모아서 보낸다. 감자 채팅 시간이 아니면 서버가 버린다.
+  let potatoCount = 0;
+  // 진단용: 받은 채팅 수, 그중 "감자" 수, 마지막 채팅 시각. 서버(관리자 페이지)에 횟수만 보고한다.
+  const chatStat = { seen: 0, potato: 0, lastAt: 0 };
+  setInterval(() => {
+    if (stopped || potatoCount <= 0) return;
+    const count = Math.min(potatoCount, 1000); potatoCount -= count;
+    post('/api/link/potato', { key, instanceId, count }).catch(error => log(`감자 채팅 전달 실패: ${error?.message || error}`));
+  }, 1000);
+
+  async function post(url, body) {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, data: await r.json().catch(() => ({})) };
+  }
+  function stop(message) {
+    // 멈추는 이유를 서버에 한 번 남긴다 (이 연결이 아직 현재 연결일 때만 기록된다).
+    if (!stopped) post('/api/link/session', { key, instanceId, claim: false, state: 'idle', lastError: `연결 창 멈춤: ${message}`, chat: chatStat }).catch(() => {});
+    stopped = true; state = 'idle';
+    try { chat?.disconnect(); } catch {}
+    setState('SOOP 연결 종료'); log(`종료: ${message}`);
+  }
+
+  function setupChat(clientId) {
+    if (chat) return;
+    // Client Secret은 쓰지 않는다. 토큰 발급과 갱신은 서버가 한다.
+    chat = new window.SOOP.ChatSDK(clientId);
+    chat.init?.();
+    chat.handleError?.((code, message) => { lastError = `SDK 오류 ${code}: ${message || ''}`; log(lastError); });
+    chat.handleChatClosed?.(() => { state = 'idle'; log('채팅 연결이 끊겼습니다. 다시 연결합니다.'); });
+    chat.handleMessageReceived((action, message) => {
+      // 감자 채팅: 채팅이 정확히 "감자"인지 여기서만 확인하고 횟수만 센다. 아이디·닉네임·채팅 내용은 서버로 보내지 않는다.
+      if (action === 'MESSAGE') {
+        chatStat.seen++; chatStat.lastAt = Date.now();
+        if (String(message?.message || '').trim() === '감자') { potatoCount++; chatStat.potato++; }
+        return;
+      }
+      if (action === 'JOIN') {
+        const userId = String(message?.userId || '').trim();
+        if (!userId) return;
+        post('/api/link/profile', { key, instanceId, userId, nickname: String(message?.userNickname || '').trim() }).then(({ status, data }) => {
+          if (status === 200) { log(`방송 확인: ${data.nickname || ''} (${data.soopId})`); setState('SOOP 연결됨'); }
+          else { lastError = data.error || `HTTP ${status}`; log(`방송 등록 실패: ${lastError}`); if (status === 409) stop(lastError); }
+        });
+        return;
+      }
+      const kind = KINDS[action];
+      if (!kind) return;
+      const count = kind === 'subscribe' || kind === 'subscribeRenew' ? 1 : Number(message?.count);
+      if (!Number.isSafeInteger(count) || count <= 0) { log(`${action} 형식 오류: count=${message?.count}`); return; }
+      const eventId = (crypto.randomUUID && crypto.randomUUID()) || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      post('/api/link/donation', { key, instanceId, eventId, kind, count, bjId: String(message?.bjId || ''), donorNickname: String(message?.userNickname || '').trim().slice(0, 40) })
+        .then(({ status, data }) => {
+          if (status === 200 || status === 201) log(`${kind} ${count} 전달`);
+          else { lastError = data.error || `HTTP ${status}`; log(`후원 전달 실패: ${lastError}`); }
+        });
+    });
+  }
+
+  async function connect(clientId) {
+    if (connecting) return;
+    connecting = true; state = 'connecting'; setState('SOOP 연결 중…');
+    try {
+      const { status, data } = await post('/api/link/session', { key, instanceId, claim: false, wantToken: true, state, lastError });
+      if (status !== 200 || data.status !== 'ready' || !data.accessToken) { state = 'idle'; return; }
+      setupChat(clientId);
+      chat.setAuth(data.accessToken);
+      await chat.connect();
+      state = 'connected'; lastError = ''; log('SOOP 채팅 연결 완료');
+    } catch (error) {
+      state = 'error'; lastError = `연결 실패: ${error?.message || error}`; log(lastError);
+    } finally { connecting = false; }
+  }
+
+  async function tick() {
+    if (stopped) return;
+    if (!key) return stop('세션 키가 없습니다.');
+    if (!window.SOOP || typeof window.SOOP.ChatSDK !== 'function') { lastError = 'SOOP Chat SDK를 불러오지 못했습니다.'; log(lastError); }
+    try {
+      const { status, data } = await post('/api/link/session', { key, instanceId, claim: !claimed, state, lastError, chat: chatStat });
+      claimed = true;
+      if (status === 401 || data.status === 'invalid') return stop(data.message || '연결 정보가 없습니다.');
+      if (data.status === 'stop') return stop(data.message || '연결 종료');
+      if (data.status === 'waiting') { setState('SOOP 연결 대기 중…'); log(data.message || '대기 중'); if (state === 'connected') { try { chat?.disconnect(); } catch {} state = 'idle'; } }
+      if (data.status === 'ready' && state !== 'connected' && window.SOOP?.ChatSDK) await connect(data.clientId);
+    } catch (error) {
+      lastError = `서버 연결 실패: ${error?.message || error}`; log(lastError);
+    }
+    setTimeout(tick, state === 'connected' ? 15000 : 4000);
+  }
+  tick();
+})();
+</script>
+</body>
+</html>
+

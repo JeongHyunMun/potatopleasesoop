@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="robots" content="noindex"><title>관리자</title>
+<style>
+body{font-family:system-ui,"Segoe UI",sans-serif;background:#0e131b;color:#edf3fa;margin:0;padding:24px;max-width:1100px;margin:auto}
+section{background:#171f2b;border:1px solid #2b3a4f;border-radius:12px;padding:18px;margin-bottom:16px}
+h2{margin:0 0 12px;font-size:17px} table{width:100%;border-collapse:collapse;font-size:13px} th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #2b3a4f}
+input,select,button{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid #2b3a4f;background:#0e131b;color:#edf3fa} button{cursor:pointer;background:#9bd5b2;color:#102219;border:0;font-weight:700}
+button.sub{background:#2b3a4f;color:#edf3fa} .muted{color:#9aaec4;font-size:13px} code{background:#0e131b;padding:2px 6px;border-radius:6px;word-break:break-all}
+.card{border:1px solid #2b3a4f;border-radius:10px;padding:14px;margin-bottom:10px;background:#131a24}
+.head{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+.name{font-weight:700;font-size:16px} .acts{display:flex;gap:6px}
+.pill{display:inline-block;padding:3px 10px;border-radius:999px;background:#2b3a4f;font-size:12px;white-space:nowrap} .pill.ok{background:#1f4d36;color:#bff0d2} .pill.off{background:#4d2a1f;color:#ffd0bf}
+.tools{display:grid;grid-template-columns:max-content 180px max-content;gap:8px 10px;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid #2b3a4f}
+.tools label{color:#9aaec4;font-size:13px;white-space:nowrap} .tools input,.tools select{width:100%;box-sizing:border-box} .tools button{white-space:nowrap}
+td,th{white-space:nowrap} td:nth-child(6){white-space:normal}
+</style>
+</head>
+<body>
+<h1>Potato Please Central</h1>
+<section id="login"><h2>로그인</h2>
+  <input id="u" placeholder="아이디" autocomplete="username"> <input id="p" type="password" placeholder="비밀번호" autocomplete="current-password"> <button id="go">로그인</button>
+  <p class="muted" id="msg"></p></section>
+<div id="app" hidden>
+  <section><h2>상태</h2><p id="info" class="muted"></p></section>
+  <section><h2>스트리머 등록</h2>
+    <input id="label" placeholder="이름(예: 내 채널)"> <button id="add">등록</button>
+    <p class="muted">등록하면 게임 연결 토큰(AgentToken)이 한 번만 표시됩니다. 같은 토큰을 모든 게임 모드에서 씁니다.</p>
+    <p id="token"></p></section>
+  <section><h2>스트리머</h2><div id="streamers"></div></section>
+  <section><h2>효과 설정</h2>
+    <div class="tools" style="border-top:0;margin-top:0;padding-top:0">
+      <label>수호천사 성공 확률</label><div><input type="number" id="angelChance" min="0" max="100" step="1" style="width:90px"> %</div><button class="sub" id="saveAngel">저장</button>
+    </div>
+    <p class="muted" id="settingsMsg">규칙 파일(potato-please.json)의 값을 바꿉니다. 다음 수호천사부터 바로 적용됩니다.</p></section>
+  <section><h2>스트리머 직접 지급 <span class="muted">(게임에서 F7, 최근 3일만 보관)</span></h2><table><thead><tr><th>시각</th><th>스트리머</th><th>SOOP</th><th>항목</th><th>별풍선</th></tr></thead><tbody id="grants"></tbody></table></section>
+  <section><h2>최근 작업</h2><table><thead><tr><th>시각</th><th>종류</th><th>개수</th><th>게임</th><th>상태</th><th>메모</th><th></th></tr></thead><tbody id="jobs"></tbody></table></section>
+</div>
+<script>
+let data_streamers = [];
+let csrf = '';
+const testCounts = {};
+const chatCounts = {};
+const effectPick = {};
+let effects = [];
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: body ? JSON.stringify(body) : undefined });
+  return { status: r.status, data: await r.json().catch(() => ({})) };
+}
+const STATUS = { PENDING: '지급 대기', LEASED: '적용 중', COMPLETED: '지급함', FAILED: '실패(지급 안 함)', EXPIRED: '만료(지급 안 함)', DISMISSED: '확인 완료', REVIEW: '확인 필요', RETRY: '확인 필요(응답 없음)' };
+// 연결 창 진단: 마지막 신호, 받은 채팅 수 / "감자" 수, 마지막 채팅, 멈춘 이유
+const ago = t => { if (!t) return '없음'; const s = Math.round((Date.now() - Date.parse(t)) / 1000); return s < 60 ? `${s}초 전` : s < 3600 ? `${Math.round(s / 60)}분 전` : `${Math.round(s / 3600)}시간 전`; };
+const linkDiag = s => `<div class="muted" style="font-size:12px">연결 창 신호 ${ago(s.linkSeenAt)} · 채팅 ${s.chatSeen ?? '-'}건 (감자 ${s.chatPotato ?? '-'}) · 마지막 채팅 ${ago(s.chatLastAt)}${s.linkError ? ` · <span style="color:#ffb454">${esc(s.linkError)}</span>` : ''}</div>`;
+const LINK = { connected: 'SOOP 연결됨', loggedIn: '로그인됨', waitingLogin: '로그인 대기', none: '미연동' };
+async function refresh() {
+  const { status, data } = await api('GET', '/api/admin/overview');
+  if (status === 401) { $('login').hidden = false; $('app').hidden = true; return; }
+  $('login').hidden = true; $('app').hidden = false;
+  const waiting = data.jobs.filter(j => ['PENDING', 'LEASED'].includes(j.status)).length, check = data.jobs.filter(j => ['REVIEW', 'RETRY'].includes(j.status)).length;
+  effects = (await api('GET', '/api/admin/effects')).data.effects || [];
+  if (document.activeElement?.id !== 'angelChance') { const st = (await api('GET', '/api/admin/effect-settings')).data.settings || []; const c = st.find(x => x.name === '수호천사')?.values?.chance; $('angelChance').value = c == null ? '' : Math.round(c * 100); }
+  $('info').textContent = `SOOP 앱: ${data.soopConfigured ? '설정됨' : '미설정(.env 확인)'} · 인증 주소: ${data.publicBaseUrl} · 지급 대기 ${waiting}건 · 확인 필요 ${check}건`;
+  data_streamers = data.streamers;
+  $('streamers').innerHTML = data.streamers.map(s => `<div class="card">
+    <div class="head">
+      <div><div class="name">${esc(s.label || s.nickname || s.soopId || '(새 가입)')}</div><div class="muted">SOOP: ${esc(s.nickname || s.soopId || '-')}</div></div>
+      <div><span class="pill ${s.linkState === 'connected' ? 'ok' : ''}">${LINK[s.linkState]}</span> <span class="pill ${s.online ? 'ok' : ''}">${s.online ? '게임 켜짐 · ' + esc(s.game) : '게임 꺼짐'}</span> <span class="pill ${s.active ? 'ok' : 'off'}">${s.active ? '활성' : '중지됨'}</span>${s.approved ? '' : ' <span class="pill off" title="게임에서 스스로 가입한 연결입니다. 승인 전에는 후원이 반영되지 않습니다">승인 대기</span>'}</div>
+      <div class="acts">${s.approved ? '' : `<button data-approve="${s.id}" title="SOOP 아이디를 확인하고 승인하세요. 승인하면 후원이 게임에 반영됩니다">승인</button> `}<button class="sub" data-toggle="${s.id}" data-active="${!s.active}">${s.active ? '중지' : '재개'}</button> <button class="sub" data-del="${s.id}">삭제</button></div>
+    </div>
+    ${linkDiag(s)}
+    <div class="tools">
+      <label>테스트 별풍선</label><input type="number" min="1" value="${testCounts[s.id] || 1}" id="tc-${s.id}" oninput="testCounts['${s.id}']=this.value"><button class="sub" data-test="${s.id}">보내기</button>
+      <label title="감자 채팅이 진행 중일 때, 채팅에 &quot;감자&quot;를 이만큼 친 것처럼 넣습니다">테스트 감자 채팅</label><input type="number" min="1" max="1000" value="${chatCounts[s.id] || 10}" id="pc-${s.id}" oninput="chatCounts['${s.id}']=this.value"><button class="sub" data-potato="${s.id}">넣기</button>
+      <label title="룰렛 칸 효과를 후원 없이 하나만 바로 보냅니다">효과 테스트</label><select id="ef-${s.id}" onchange="effectPick['${s.id}']=this.value">${effects.map(e => `<option${effectPick[s.id] === e.name ? ' selected' : ''}>${esc(e.name)}</option>`).join('') || '<option value="">효과 없음</option>'}</select><button class="sub" data-effect="${s.id}">보내기</button>
+    </div>
+  </div>`).join('') || '<p class="muted">없음</p>';
+  $('grants').innerHTML = (data.selfGrants || []).map(g => `<tr><td>${esc(new Date(g.at).toLocaleString('ko-KR'))}</td><td>${esc(g.streamer)}</td><td>${esc(g.soopId || '-')}</td><td>${esc(g.label)}</td><td>${g.count}개</td></tr>`).join('') || '<tr><td colspan="5" class="muted">없음</td></tr>';
+  $('jobs').innerHTML = data.jobs.map(j => `<tr><td>${esc(j.createdAt.slice(5, 19).replace('T', ' '))}</td><td>${j.effect ? '효과 테스트: ' + esc(j.effect) : (j.selfGrant ? '직접 지급 · ' : '') + esc(j.kind)}</td><td>${j.count}</td><td>${esc(j.game || '-')}</td><td style="${['REVIEW', 'RETRY'].includes(j.status) ? 'color:#ffb454;font-weight:700' : ''}">${STATUS[j.status] || j.status}</td><td>${esc(j.lastError || '')}</td>
+    <td>${['RETRY', 'REVIEW'].includes(j.status) ? `<button class="sub" data-retry="${j.id}" title="다시 게임에 보내 지급합니다">재시도</button> <button class="sub" data-dismiss="${j.id}" title="확인했으니 목록에서 정리합니다 (지급하지 않음)">확인 완료</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">없음</td></tr>';
+}
+$('go').onclick = async () => {
+  const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: $('u').value, password: $('p').value }) });
+  const d = await r.json(); if (!d.ok) { $('msg').textContent = d.error; return; }
+  csrf = d.csrf; $('p').value = ''; refresh();
+};
+$('add').onclick = async () => {
+  const { data } = await api('POST', '/api/admin/streamers', { label: $('label').value });
+  $('token').innerHTML = data.ok ? `AgentToken (지금 복사하세요): <code>${esc(data.agentToken)}</code>` : esc(data.error);
+  $('label').value = ''; refresh();
+};
+document.addEventListener('click', async e => {
+  const t = e.target.dataset;
+  if (t.toggle) await api('PATCH', `/api/admin/streamers/${t.toggle}`, { active: t.active === 'true' });
+  else if (t.approve) { const who = data_streamers.find(x => x.id === t.approve); if (!who?.soopId && !confirm('아직 SOOP 연동을 하지 않은 연결입니다. 누구인지 확인하지 않고 승인할까요?')) return; const r = await api('POST', `/api/admin/streamers/${t.approve}/approve`, {}); if (!r.data.ok) alert(r.data.error); }
+  else if (t.del) { if (confirm('삭제하면 SOOP 연동 정보도 모두 지워집니다. 삭제할까요?')) await api('DELETE', `/api/admin/streamers/${t.del}`); }
+  else if (t.retry) await api('POST', `/api/admin/jobs/${t.retry}/retry`);
+  else if (t.dismiss) await api('POST', `/api/admin/jobs/${t.dismiss}/dismiss`);
+  else if (t.potato) { const n = Number($(`pc-${t.potato}`).value); const r = await api('POST', `/api/admin/streamers/${t.potato}/test-potato-chat`, { count: n }); alert(r.data.ok ? `감자 채팅 ${n}개 넣음 → 감자 ${r.data.added}개 추가 (이번 감자 채팅 누적 ${r.data.total}${r.data.max ? '/' + r.data.max : ''}, ${r.data.leftSeconds}초 남음)` : r.data.error); }
+  else if (t.effect) { const name = $(`ef-${t.effect}`).value; if (!name) return; const r = await api('POST', `/api/admin/streamers/${t.effect}/test-effect`, { effect: name }); if (!r.data.ok) alert(r.data.error); }
+  else if (t.test) { const n = Number($(`tc-${t.test}`).value); const r = await api('POST', `/api/admin/streamers/${t.test}/test-donation`, { count: n }); if (!r.data.ok) alert(r.data.error); }
+  else return;
+  refresh();
+});
+$('saveAngel').onclick = async () => {
+  const pct = Number($('angelChance').value);
+  if (!Number.isFinite(pct) || pct < 0 || pct > 100) { $('settingsMsg').textContent = '0~100 사이로 넣어 주세요.'; return; }
+  const r = await api('POST', '/api/admin/effect-settings', { effect: '수호천사', key: 'chance', value: pct / 100 });
+  $('settingsMsg').textContent = r.data.ok ? `저장했습니다: 수호천사 성공 확률 ${Math.round(r.data.value * 100)}%` : r.data.error;
+};
+fetch('/api/session').then(r => r.json()).then(d => { if (d.authenticated) { csrf = d.csrf; refresh(); } });
+setInterval(() => { if (!$('app').hidden && !['INPUT', 'SELECT'].includes(document.activeElement?.tagName)) refresh(); }, 10000);
+</script>
+</body>
+</html>
+
+
+
+

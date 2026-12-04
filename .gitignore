@@ -1,0 +1,28 @@
+# ── 비밀값·개인정보 (절대 올리지 않음) ─────────────────────────────
+# SOOP 앱 비밀키, 관리자 비밀번호, 세션 비밀값
+server/.env
+server/.env.*
+!server/.env.example
+# 스트리머 정보(SOOP 토큰 암호문 포함), 후원·작업 기록
+server/data/
+# 스트리머별 개인 패키지에는 연결 토큰이 들어 있다
+installer/out/
+
+# ── 게임사 저작물 (올리지 않음) ─────────────────────────────────────
+# 게임 코드 덤프(Cpp2IL/ISIL), 게임에서 만든 Il2Cpp 어셈블리, MelonLoader 사본
+tools/
+
+# ── 의존성·빌드 결과 ────────────────────────────────────────────────
+server/node_modules/
+mod/**/bin/
+mod/**/obj/
+mod/**/*.log
+
+# ── 백업·임시 파일 ──────────────────────────────────────────────────
+*.bak
+*.bak-*
+*.broken-*
+*.tmp
+
+# 루트에 따로 있는 작업 파일 (mod/PotatoDonation/MessageFeed.cs가 실제 소스)
+/MessageFeed.cs

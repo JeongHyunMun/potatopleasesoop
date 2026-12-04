@@ -1,0 +1,150 @@
+{
+  // Potato Please 보상표. 파일 이름(potato-please)이 게임 ID다. 고치면 재시작 없이 다음 후원부터 반영된다.
+  // 시간 단위는 초, factor는 배수(0.4 = 40% 속도), percent는 다 깎은 감자 수 기준 %, amount는 루블.
+  //
+  // effects = 룰렛 칸에 들어가는 효과 목록. 별풍선 개수가 없어서 직접 쏴서는 터지지 않는다.
+  //   이름이 그대로 룰렛 칸 이름이 된다. 관리자 페이지의 "효과 테스트"로 하나씩 시험할 수 있다.
+  //   직접 쏴서도 터지게 하려면 rules에 { "kind": "balloon", "eq": 개수, "effect": "이름" } 한 줄을 넣는다.
+  // kind = 반응하는 후원 종류. 별풍선(balloon), 애드벌룬(adBalloon), 대결미션 별풍선(battleMission), 도전미션 별풍선(challengeMission)을
+  //   모두 같은 개수 기준으로 쓴다 (애드벌룬 N개 = 별풍선 N개). 미션 별풍선은 미션에 건 순간(SOOP 이벤트가 온 순간) 터진다.
+  //   구독(subscribe, subscribeRenew)·영상풍선·스티커는 넣지 않았다. 넣으려면 배열에 이름을 더한다.
+  // rules = 별풍선 개수로 터지는 것. eq: 별풍선 개수가 정확히 이 값일 때만 발동. reward: 게임 모드(Effects.cs)의 효과 이름. params: 효과 설정.
+  "effects": {
+    // ── 방해 ──
+
+    // 감자 채팅: seconds초 동안 시청자가 채팅에 "감자"를 치면 채팅 1개당 감자가 늘어난다. 개수는 게임 단계에 따라 모드가 정한다.
+    //   perChatIndoor  = 마당 문 해금 전(실내 바닥에 떨어짐) 채팅 1개당 감자 수
+    //   perChatOutdoor = 마당 문 해금 후(마당 더미에 쌓임) 채팅 1개당 감자 수
+    //   max = 이번 감자 채팅에서 받을 최대 채팅 수(0 = 제한 없음). perChat은 1로 둔다(서버는 채팅 수만 센다).
+    //   화면 왼쪽에 "추가한 감자 : N개"가 뜬다. 진행 중에 또 오면 시간이 늘어나고 개수는 이어서 센다.
+    "감자 채팅": { "reward": "potatoChat", "params": { "seconds": 60, "perChat": 1, "perChatIndoor": 1, "perChatOutdoor": 5, "max": 1000 } },
+
+    // 기계 고장: 깎는 기계 걸림 또는 전원 차단 (기계가 없으면 실패)
+    "기계 고장": { "reward": "machineBreak", "params": {} },
+
+    // 탈진: seconds초 동안 이동 속도 × factor
+    "탈진": { "reward": "exhaust", "params": { "seconds": 30, "factor": 0.2 } },
+
+    // 빙글빙글: seconds초 동안 제자리에서 못 움직이고, 시야가 초당 degreesPerSecond도 회전하면서 위아래로 출렁인다.
+    //   bobDegrees = 위아래로 흔들리는 각도, bobPerSecond = 1초에 몇 번 흔들리는지
+    "빙글빙글": { "reward": "carousel", "params": { "seconds": 15, "degreesPerSecond": 240, "bobDegrees": 15, "bobPerSecond": 1.2 } },
+
+    // 미끌손: seconds초 동안 1초마다 chancePerSecond 확률로 잡은 물건·깎던 감자를 놓침
+    "미끌손": { "reward": "slipperyHands", "params": { "seconds": 30, "chancePerSecond": 0.3 } },
+
+    // 벌금: amount루블 차감
+    "벌금": { "reward": "fine", "params": { "amount": 100 } },
+
+    // 정전: 메인 전원이 내려가고, 차단기를 그냥 올릴 수 없다. 차단기를 올리려고 하면 수리 미니게임이 뜬다.
+    //   games = 정전마다 이 중 하나가 무작위로 나온다. 미니게임 중에는 플레이어가 못 움직인다.
+    //   ESC나 E를 누르면 미니게임을 그만두고 움직일 수 있다. 정전 시간 안에 차단기를 다시 건드리면 하던 데서 이어서 한다.
+    //   [timing] 좌우로 움직이는 바늘이 초록 칸에 들어왔을 때 스페이스바. stages번 연속 성공하면 복구. 마지막 단계는 최종 점검 ("최종 점검! 마지막 한 번").
+    //     bossZone = 최종 점검 초록 칸 폭, bossSpeed = 최종 점검 바늘 속도
+    //     zoneStart → zoneEnd = 첫 단계 → 최종 점검 바로 앞 단계 초록 칸 폭 (막대 대비, 0.06 = 6%)
+    //     speedStart → speedEnd = 첫 단계 → 최종 점검 바로 앞 단계 바늘 속도 (초당 막대 몇 번 지나가는지)
+    //     missLock = 빗나간 뒤 못 누르는 시간(초)
+    //     (쉬운 예: stages 3, zoneStart 0.24, zoneEnd 0.09, speedStart 0.8, speedEnd 1.7, missReset false, missLock 0.6)
+    //   [slide] 슬라이딩 그림 퍼즐. 방향키/WASD로 조각을 밀어 그림을 맞추면 복구.
+    //     slideSize = 한 줄 조각 수 (3 = 3x3, 4 = 4x4는 아주 어려움), slideShuffle = 섞는 횟수
+    //   [quiz] 상식 퀴즈 (문제는 config/quiz/potato-please.json). 방향키로 고르고 스페이스바/엔터로 답한다.
+    //     quizCount = 연속으로 맞혀야 하는 문제 수, quizPool = 보낼 문제 수(틀리면 다음 문제로 넘어감), quizMissLock = 틀린 뒤 기다리는 시간(초)
+    //   missReset = true면 틀리면 처음부터(timing, quiz), false면 한 단계만 뒤로.
+    //   seconds = 정전 시간(초). 이 시간이 지나면 자동 복구, 그 전에 미니게임을 성공하면 바로 복구. 0이면 미니게임으로만 복구.
+    "정전": { "reward": "powerOut", "params": { "seconds": 300, "games": ["timing", "slide", "quiz"],
+      "stages": 4, "zoneStart": 0.12, "zoneEnd": 0.08, "speedStart": 1.4, "speedEnd": 2.1, "bossZone": 0.06, "bossSpeed": 2.45, "missReset": true, "missLock": 1.0,
+      "slideSize": 4, "slideShuffle": 120,
+      "quizCount": 3, "quizPool": 15, "quizMissLock": 3 } },
+
+    // 만취: seconds초 동안 시야가 출렁임(sway = 좌우 흔들림 각도, 위아래는 절반) + 시야각이 fovSwing도만큼 커졌다 작아짐 + 몇 초마다 딸꾹
+    "만취": { "reward": "drunk", "params": { "seconds": 30, "sway": 26, "fovSwing": 50 } },
+
+    // 고깔고깔 대작전: seconds초 동안 화면 가운데 감자 하나 크기의 원(반지름 = 화면 높이 x radius)만 보이고 나머지는 검게 가림. 화면은 흑백.
+    //   darkness = 바깥 가림 정도 (1 = 완전히 검게, 0.9 = 살짝 비침)
+    "고깔고깔 대작전": { "reward": "coneVision", "params": { "seconds": 30, "radius": 0.03, "darkness": 1 } },
+
+    // 나는 토끼: seconds초 동안 W와 스페이스바를 계속 누른 것처럼 앞으로 가면서 계속 점프한다. 점프마다 "깡충!"/"껑충!" 말풍선.
+    //   감자를 깎는 중이면 다음 점프 순간에 깎기가 풀린다.
+    "나는 토끼": { "reward": "rabbit", "params": { "seconds": 60 } },
+
+    // ── 도움 ──
+
+    // 강아지 부스터: seconds초 동안 강아지 속도 × factor (강아지가 없으면 기계 속도)
+    "강아지 부스터": { "reward": "puppyBoost", "params": { "seconds": 60, "factor": 2 } },
+
+    // 유체화: seconds초 동안 이동 속도 × factor
+    "유체화": { "reward": "ghost", "params": { "seconds": 30, "factor": 1.8 } },
+
+    // 황금손: seconds초 동안 손에 든 감자가 바로 깎인 상태가 됨
+    "황금손": { "reward": "goldenHand", "params": { "seconds": 30 } },
+
+    // 상금: amount루블 지급
+    "상금": { "reward": "prize", "params": { "amount": 1000 } },
+
+    // 화염방사기 즉시 지급. 업그레이드 없이도 화염방사기를 쥐어 준다. 모든 구간에서 사용 가능.
+    "화염방사기": { "reward": "grantFlamethrower", "params": {} },
+
+    // 자석손: seconds초 동안 반경 radius(m) 안의 안 깎은 감자가 손앞으로 끌려와 둥둥 뜸. strength = 끌어당기는 힘
+    "자석손": { "reward": "magnetHand", "params": { "seconds": 20, "radius": 6, "strength": 15 } },
+
+    // 수호천사: chance(0~1) 확률로 성공한다. 0.3 = 30%, 0.5 = 50%, 1 = 항상 성공.
+    //   1순위: 지금 걸려 있는 방해 효과 하나를 무작위로 없앤다. 눈보라는 없애지 않는다.
+    //          대상: 탈진, 빙글빙글, 만취, 미끌손, 고깔고깔 대작전, 나는 토끼, 후원 정전(바로 복구)
+    //   2순위: 걸려 있는 방해가 없고 방해 룰렛이 돌고 있으면, 그 룰렛을 막는다 (효과 없이 끝남).
+    //   둘 다 없으면 "막아 줄 방해가 없습니다"로 끝난다.
+    //   수호천사는 룰렛이 돌고 있어도, 앞에 후원이 밀려 있어도 바로 날아온다. 수호천사끼리 겹치면 차례로 날아온다.
+    "수호천사": { "reward": "guardianAngel", "params": { "chance": 0.35 } }
+  },
+
+  "rules": [
+    // 채소 주문: 후원 상자를 놓고 seconds초 안에 깎아 보내기. crate로 종류 고정 가능("CucumberCrate"/"CarrotCrate")
+    //   실패하면 감자가 쏟아진다: 마당 문 해금 전 failIndoorMin~failIndoorMax개, 해금 후 failOutdoorMin~failOutdoorMax개 (그 사이 무작위)
+    // 히든 거대감자: hiddenChance(0~1) 확률로 채소 상자 대신 거대감자가 나온다. 0이면 안 나옴, 1이면 항상 나옴.
+    //   bossSeconds = 대왕감자 제한시간(초). 없으면 채소 상자와 같은 seconds를 쓴다.
+    //   bossScale = 거대감자 크기 배수, bossReward = 클리어 상금(루블). 거대감자도 시간 안에 못 깎으면 위와 같은 개수만큼 감자 증가.
+    //   (이 값들을 적지 않으면 게임 폴더 UserData\PotatoDonation.json 의 BossPotatoChance / BossPotatoScale 를 쓴다)
+    { "kind": ["balloon", "adBalloon", "battleMission", "challengeMission"], "eq": 112, "reward": "vegetableOrder", "params": { "seconds": 300, "failIndoorMin": 10, "failIndoorMax": 50, "failOutdoorMin": 500, "failOutdoorMax": 1000, "hiddenChance": 1, "bossScale": 3.0, "bossReward": 0.1, "bossSeconds": 120 } },
+
+    // 감자 채팅 (100개): 설정은 위 effects의 "감자 채팅"을 쓴다. 룰렛에는 없다.
+    { "kind": ["balloon", "adBalloon", "battleMission", "challengeMission"], "eq": 1, "effect": "감자 채팅" },
+
+    // 수호천사 (119개): 설정은 위 effects의 "수호천사"를 쓴다.
+    { "kind": ["balloon", "adBalloon", "battleMission", "challengeMission"], "eq": 51, "effect": "수호천사" },
+
+    // 감자 증가: 다 깎은 감자 × percent% 만큼 감자 추가 (최소 1개)
+    // { "kind": "balloon", "eq": 12, "reward": "potatoUp",      "params": { "percent": 10 } },
+
+    // 감자 감소: 다 깎은 감자 × percent% 만큼 더미에서 제거 (최소 1개)
+    // { "kind": "balloon", "eq": 13, "reward": "potatoDown",    "params": { "percent": 10 } },
+
+    // 눈보라 이벤트. 게임 실제 눈보라(감자 얼림, 정전, 도어 잠금)를 발동하고, 화염방사기를 함께 지급(grantFlamethrower:true).
+    //   동시에 seconds초 동안 눈보라 시야 효과: 눈 양 rateScale배, 옆바람 wind, 추가 낙하 속도 fall, 안개 fogDensity,
+    //   야외에서 얼어붙는 시간이 chillFactor배 빨라짐. 플레이어가 다 녹여서 게임 눈보라가 끝나면 시야 효과도 같이 끝난다.
+    //   진행 중에 또 터지면 녹인 부분이 다시 얼고 시야 효과 시간이 늘어난다. SnowStorm이 없는 아주 초반 구간에서는 실패(REVIEW).
+    { "kind": ["balloon", "adBalloon", "battleMission", "challengeMission"], "eq": 200, "reward": "blizzard",      "params": { "grantFlamethrower": true, "seconds": 180, "rateScale": 6, "wind": 50, "fall": 25, "fogDensity": 0.04, "chillFactor": 3 } },
+
+    // 감자 개수 증가: min~max개 중 무작위로 마당 더미에 붓는다.
+    //   마당 문 해금 전에는 "마당에 쌓인 감자"로 모아 뒀다가 문이 열리면 한꺼번에 쏟아진다 (게임을 껐다 켜도 남음).
+    { "kind": ["balloon", "adBalloon", "battleMission", "challengeMission"], "eq": 33,   "reward": "potatoAdd", "params": { "min": 100,   "max": 500 } },
+    { "kind": ["balloon", "adBalloon", "battleMission", "challengeMission"], "eq": 330,  "reward": "potatoAdd", "params": { "min": 1000,  "max": 5000 } },
+    // { "kind": "balloon", "eq": 3330, "reward": "potatoAdd", "params": { "min": 10000, "max": 50000 } },
+
+    // 감자 개수 감소: min~max개 중 무작위로 줄인다. 아직 안 쏟아진 감자(마당에 쌓인 감자)부터 줄이고, 남으면 더미에서 덜어낸다.
+    { "kind": ["balloon", "adBalloon", "battleMission", "challengeMission"], "eq": 34,   "reward": "potatoRemove", "params": { "min": 50,   "max": 100 } },
+    { "kind": ["balloon", "adBalloon", "battleMission", "challengeMission"], "eq": 340,  "reward": "potatoRemove", "params": { "min": 500,  "max": 2500 } },
+    // { "kind": "balloon", "eq": 3440, "reward": "potatoRemove", "params": { "min": 5000, "max": 25000 } },
+
+    // 랜덤 룰렛: 화면 가운데에서 룰렛이 spinSeconds초 돌다가 멈춘 칸의 효과를 받는다. 뽑기는 서버가 한다.
+    //   title = 룰렛 제목. options: { "effect": "탈진" } = 위 effects 목록의 효과. 칸 이름도 "탈진".
+    //   weight = 뽑힐 비율 (기본 1, 2면 두 배 잘 나옴). label = 룰렛 칸 이름을 따로 정할 때.
+    // 방해 룰렛 (50개)
+    { "kind": ["balloon", "adBalloon", "battleMission", "challengeMission"], "eq": 50, "reward": "roulette", "params": { "title": "방해 룰렛", "spinSeconds": 6, "options": [
+      { "effect": "탈진" }, { "effect": "빙글빙글" }, { "effect": "미끌손" },
+      { "effect": "정전" }, { "effect": "만취" }, { "effect": "고깔고깔 대작전" }, { "effect": "나는 토끼" }
+    ] } }
+
+    // 도움 룰렛 (51개)
+    // { "kind": "balloon", "eq": 51, "reward": "roulette", "params": { "title": "도움 룰렛", "spinSeconds": 6, "options": [
+    //   { "effect": "강아지 부스터" }, { "effect": "유체화" }, { "effect": "황금손" }, { "effect": "자석손" }
+    // ] } }
+  ]
+}
