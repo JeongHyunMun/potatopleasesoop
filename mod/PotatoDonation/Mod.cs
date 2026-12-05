@@ -60,6 +60,7 @@ namespace PotatoDonation
                 return true;
             };
             Effects.MaxPotatoesPerEvent = _config.MaxPotatoesPerEvent;
+            PuzzlePhotos.Enabled = _config.PuzzlePhotos;
             if (string.IsNullOrWhiteSpace(_config.ServerUrl))
             {
                 LoggerInstance.Warning("UserData\\PotatoDonation.json 에 ServerUrl(후원 서버 주소)을 넣고 게임을 다시 시작하세요.");
@@ -168,6 +169,7 @@ namespace PotatoDonation
             try { _effects?.OnGUI(); } catch (Exception e) { LoggerInstance.Warning($"효과 타이머 표시 오류: {e.Message}"); }
             try { _roulette.OnGUI(); } catch (Exception e) { LoggerInstance.Warning($"룰렛 표시 오류: {e.Message}"); }
             try { _grantMenu.OnGUI(); } catch (Exception e) { LoggerInstance.Warning($"직접 지급 창 표시 오류: {e.Message}"); }
+            try { PuzzleDebug.OnGUI(); } catch (Exception e) { LoggerInstance.Warning($"퍼즐 진단 그리기 오류: {e.Message}"); }
         }
 
         public override void OnLateUpdate()
@@ -196,6 +198,7 @@ namespace PotatoDonation
             }
             if (!_inGame && GrantMenu.IsOpen) _grantMenu.Close();
             _grantMenu.Tick();
+            if (_inGame) { try { PuzzleDebug.Tick(); } catch (Exception e) { LoggerInstance.Warning($"퍼즐 진단 오류: {e.Message}"); } }
 
             if (Time.unscaledTime >= _nextInGameCheck)
             {
@@ -565,6 +568,8 @@ namespace PotatoDonation
         public float CrateFailPercent { get; set; } = 10.0f;
         // 감자 증가·감소 효과 한 번에 바뀌는 감자 수 상한 (퍼센트로 계산해도 이 이상은 안 바뀐다). 기본 500.
         public int MaxPotatoesPerEvent { get; set; } = 500;
+        // 정전 그림 퍼즐에 UserData\PotatoDonationPuzzle 폴더의 사진을 쓸지 (기본 true). 사진 때문에 문제가 생기면 false로 바꾸면 내장 그림만 쓴다.
+        public bool PuzzlePhotos { get; set; } = true;
 
         private static string FilePath => System.IO.Path.Combine(MelonLoader.Utils.MelonEnvironment.UserDataDirectory, "PotatoDonation.json");
         // 임시 파일에 다 쓴 뒤 바꿔치기한다. 저장 도중 PC가 꺼져도 설정 파일(토큰)이 반쯤 쓰인 채로 남지 않는다.

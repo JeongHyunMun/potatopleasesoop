@@ -11,7 +11,7 @@
 #   -NoBuild    모드를 다시 빌드하지 않고 지금 있는 DLL을 쓴다
 #
 # 결과: installer\out\PotatoDonation-<Name>.zip
-#   (install.bat, install.ps1, uninstall.bat, uninstall.ps1, README.txt, PotatoDonation.dll, PotatoDonation.json[서버 주소, 개인 패키지면 토큰])
+#   (모드로더설치.bat, install.ps1, uninstall.bat, uninstall.ps1, README.txt, PotatoDonation.dll, PotatoDonation.json[서버 주소, 개인 패키지면 토큰])
 # 개인 패키지에는 그 스트리머의 토큰이 들어 있다. 본인에게만 1:1로 전달한다. 공용 패키지는 공개 링크로 배포해도 된다.
 # 게임 파일, MelonLoader, 디버그 파일(.pdb)은 넣지 않는다. MelonLoader는 설치할 때 공식 GitHub에서 받는다.
 
@@ -56,8 +56,16 @@ if (-not (Test-Path $Dll)) { throw "모드 DLL이 없습니다: $Dll" }
 $stage = Join-Path $env:TEMP ("pp-package-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage | Out-Null
 try {
-    Copy-Item (Join-Path $Template 'install.bat'), (Join-Path $Template 'install.ps1'), (Join-Path $Template 'uninstall.bat'), (Join-Path $Template 'uninstall.ps1'), (Join-Path $Template 'README.txt') $stage
+    Copy-Item (Join-Path $Template '모드로더설치.bat'), (Join-Path $Template 'install.ps1'), (Join-Path $Template 'uninstall.bat'), (Join-Path $Template 'uninstall.ps1'), (Join-Path $Template 'README.txt') $stage
     Copy-Item $Dll $stage
+    # 그림 퍼즐 사진: installer\puzzle 폴더의 PNG/JPG (10MB 이하)를 패키지의 puzzle 폴더에 넣는다. 설치하면 UserData\PotatoDonationPuzzle로 복사된다.
+    $puzzleSrc = Join-Path $Root 'installer\puzzle'
+    $photos = @(Get-ChildItem $puzzleSrc -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '^\.(png|jpe?g)$' -and $_.Length -le 10MB })
+    if ($photos.Count) {
+        New-Item -ItemType Directory -Force -Path (Join-Path $stage 'puzzle') | Out-Null
+        $photos | Copy-Item -Destination (Join-Path $stage 'puzzle')
+        Write-Host "  퍼즐 사진 $($photos.Count)장을 넣었습니다."
+    } else { Write-Host '  퍼즐 사진이 없어서 내장 그림을 씁니다 (installer\puzzle 폴더에 PNG/JPG를 넣으면 들어갑니다).' }
     $config = [ordered]@{ ServerUrl = $ServerUrl; AgentToken = $Token; EdgeHeadless = $true }
     [IO.File]::WriteAllText((Join-Path $stage 'PotatoDonation.json'), ($config | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
 

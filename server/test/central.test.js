@@ -257,7 +257,10 @@ test('게임에서 연동 해제(F10)하면 SOOP 정보만 지우고 게임 연�
   assert.equal((await call('POST', '/api/agent/link/start', { body: {}, headers: agent })).status, 200, 'F9로 다시 연동 가능');
 });
 
-test('자동 가입: 토큰 없는 모드가 스스로 가입하고, F9로 SOOP 로그인하면 관리자 승인 없이 바로 후원을 받는다', async () => {
+test('자동 가입: 허용 목록에 있는 SOOP 계정은 F9로 로그인하면 바로 후원을 받는다', async () => {
+  const login = await call('POST', '/api/login', { body: { username: 'owner', password: 'longpassword1' } });
+  const admin = { Cookie: login.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': login.data.csrf };
+  assert.equal((await call('POST', '/api/admin/allowlist', { body: { soopId: 'newbj', note: '새 스트리머' }, headers: admin })).status, 201);
   const reg = await call('POST', '/api/agent/register', { body: {} });
   assert.equal(reg.status, 201);
   assert.equal(reg.data.approval, 'approved');
@@ -277,7 +280,8 @@ test('자동 가입: 토큰 없는 모드가 스스로 가입하고, F9로 SOOP 
   assert.equal((await call('POST', '/api/link/profile', { body: { key, instanceId: inst, userId: 'newbj', nickname: '새스트리머' } })).status, 200);
   const linked = await call('POST', '/api/agent/poll', { body: { game: 'potato-please' }, headers: agent });
   assert.ok(linked.data.notices.some(n => n.message.includes('SOOP 연동 성공')), '바로 연동 성공 안내');
-  assert.ok(!linked.data.notices.some(n => n.message.includes('승인')), '승인 안내는 없다');
+  assert.ok(!linked.data.notices.some(n => n.message.includes('등록되지 않은')), '막힘 안내는 없다');
+  assert.equal(linked.data.approval, 'approved');
 
   const don = { key, instanceId: inst, eventId: 'reg-e1', kind: 'balloon', count: 10, bjId: 'newbj', donorNickname: '시청자' };
   assert.equal((await call('POST', '/api/link/donation', { body: don })).status, 201, '관리자 승인 없이 후원을 받는다');
@@ -285,10 +289,38 @@ test('자동 가입: 토큰 없는 모드가 스스로 가입하고, F9로 SOOP 
   assert.equal(after.data.job.count, 10);
 });
 
+test('자동 가입: 허용 목록에 없는 SOOP 계정은 후원이 막히고, 목록에 넣으면 바로 풀리고, 빼면 다시 막힌다', async () => {
+  const login = await call('POST', '/api/login', { body: { username: 'owner', password: 'longpassword1' } });
+  const admin = { Cookie: login.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': login.data.csrf };
+  const reg = await call('POST', '/api/agent/register', { body: {} });
+  assert.equal(reg.status, 201);
+  const agent = { 'X-Agent-Token': reg.data.agentToken };
+  const start = await call('POST', '/api/agent/link/start', { body: {}, headers: agent });
+  const s = store.data.streamers.find(x => !x.deleted && x.selfRegistered && x.loginTicketHash && !x.soopId);
+  s.soopAuth = { access: 'enc', refresh: 'enc', expiresAt: new Date(Date.now() + 3600_000).toISOString() };
+  const key = start.data.sessionKey, inst = 'stranger-1';
+  await call('POST', '/api/link/session', { body: { key, instanceId: inst, claim: true, state: 'idle' } });
+  assert.equal((await call('POST', '/api/link/profile', { body: { key, instanceId: inst, userId: 'strangerbj', nickname: '모르는사람' } })).status, 200);
+  const blocked = await call('POST', '/api/agent/poll', { body: { game: 'potato-please' }, headers: agent });
+  assert.equal(blocked.data.approval, 'pending');
+  assert.ok(blocked.data.notices.some(n => n.message.includes('등록되지 않은 SOOP 계정')), '막힘 안내');
+  const don = { key, instanceId: inst, eventId: 'stranger-e1', kind: 'balloon', count: 10, bjId: 'strangerbj', donorNickname: '시청자' };
+  assert.equal((await call('POST', '/api/link/donation', { body: don })).status, 403, '허용 목록에 없으면 후원을 받지 않는다');
+
+  assert.equal((await call('POST', '/api/admin/allowlist', { body: { soopId: 'bad id!' }, headers: admin })).status, 400);
+  assert.equal((await call('POST', '/api/admin/allowlist', { body: { soopId: 'StrangerBJ' }, headers: admin })).status, 201, '대소문자 무시');
+  assert.equal((await call('POST', '/api/admin/allowlist', { body: { soopId: 'strangerbj' }, headers: admin })).status, 409, '중복 등록 거부');
+  assert.equal((await call('POST', '/api/link/donation', { body: { ...don, eventId: 'stranger-e2' } })).status, 201, '등록하면 바로 풀린다');
+
+  assert.equal((await call('DELETE', '/api/admin/allowlist/strangerbj', { headers: admin })).status, 200);
+  assert.equal((await call('POST', '/api/link/donation', { body: { ...don, eventId: 'stranger-e3' } })).status, 403, '빼면 다시 막힌다');
+  assert.ok(!(await call('GET', '/api/admin/allowlist', { headers: admin })).data.allowlist.some(a => a.soopId.toLowerCase() === 'strangerbj'));
+});
+
 test('자동 가입 남용 방지: IP당 1시간에 5번까지', async () => {
   let last;
   for (let i = 0; i < 6; i++) last = await call('POST', '/api/agent/register', { body: {} });
-  assert.equal(last.status, 429, '1시간에 5번까지 (위 시험의 1번 포함)');
+  assert.equal(last.status, 429, '1시간에 5번까지 (위 시험들의 가입 포함)');
 });
 
 test('직접 지급(F7): 보상표 목록에서 고른 것을 후원처럼 지급하고, 관리자 페이지에 3일 동안 남는다', async () => {

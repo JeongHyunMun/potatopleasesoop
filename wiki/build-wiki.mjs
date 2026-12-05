@@ -54,6 +54,13 @@ const DESC = {
 const HELP = new Set(['puppyBoost', 'ghost', 'goldenHand', 'prize', 'grantFlamethrower', 'magnetHand', 'guardianAngel', 'potatoRemove', 'potatoDown']);
 
 const effectOf = name => (isObj(cfg.effects?.[name]) ? cfg.effects[name] : null);
+
+// 위키에 보여 줄 룰렛 칸 (보상표와 다르게 보여 줄 때). 룰렛 제목 → 칸 이름 목록.
+// 보상표의 방해 룰렛은 특정 스트리머용으로 칸을 줄여 쓸 수 있으므로, 위키에는 기본 방해 룰렛 7칸을 보여 준다.
+// 효과 설명과 숫자는 보상표 effects의 값을 그대로 쓴다.
+const WIKI_ROULETTE = {
+  '방해 룰렛': ['탈진', '빙글빙글', '미끌손', '정전', '만취', '고깔고깔 대작전', '나는 토끼'],
+};
 const describe = (reward, params) => (DESC[reward] ? DESC[reward](isObj(params) ? params : {}) : esc(REWARD_LABELS[reward] || reward));
 
 // 별풍선 개수 규칙 (별풍선에 반응하는 것만, 효과를 찾을 수 있는 것만)
@@ -62,7 +69,9 @@ for (const r of cfg.rules ?? []) {
   if (!kindMatches(r.kind, 'balloon') || !Number.isSafeInteger(Number(r.eq))) continue;
   const count = Number(r.eq);
   if (r.reward === 'roulette') {
-    const opts = (r.params?.options ?? []).map(o => (typeof o.effect === 'string' ? { name: o.effect, e: effectOf(o.effect) } : null)).filter(x => x && x.e);
+    const wikiNames = WIKI_ROULETTE[String(r.params?.title || '')];
+    const names = wikiNames || (r.params?.options ?? []).map(o => (typeof o.effect === 'string' ? o.effect : null));
+    const opts = names.map(name => (name ? { name, e: effectOf(name) } : null)).filter(x => x && x.e);
     if (!opts.length) continue;
     rows.push({ count, name: String(r.params?.title || '룰렛'), kind: /도움/.test(r.params?.title || '') ? 'help' : 'harm',
       html: `화면 가운데 룰렛이 돌고, 멈춘 칸의 효과를 받습니다.<ul class="opts">${opts.map(o => `<li><b>${esc(o.name)}</b> ${describe(o.e.reward, o.e.params)}</li>`).join('')}</ul>` });
@@ -87,7 +96,6 @@ th{color:#9aaec4;font-weight:600}td.c{white-space:nowrap;font-weight:700;color:#
 .card{background:#171f2b;border:1px solid #2b3a4f;border-radius:12px;padding:16px 18px}kbd{background:#2b3a4f;border-radius:6px;padding:1px 7px;font-family:inherit}
 ol li,ul li{margin:4px 0}footer{margin-top:40px;color:#7d8fa3;font-size:13px}`;
 
-const built = new Date().toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });
 const wiki = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>감자깎이 SOOP 후원 연동 위키</title><style>${style}</style></head><body><main>
 <h1>🥔 감자깎이(Potato Please) SOOP 후원 연동</h1>
@@ -109,12 +117,9 @@ ${rows.map(r => `<tr><td class="c">${num(r.count)}개</td><td><b>${esc(r.name)}<
 <li><kbd>F9</kbd> SOOP 연동 (다시 로그인할 때도)</li>
 <li><kbd>F10</kbd> 두 번: SOOP 연동 해제</li>
 <li><kbd>F7</kbd> 직접 지급: 놓친 후원을 골라서 직접 터뜨리기 (↑↓ 고르기, <kbd>Enter</kbd> 두 번)</li>
-</ul>
-<p><b>지우기</b>: 게임을 끄고 <b>uninstall.bat</b>을 실행한 뒤 <kbd>Y</kbd>. 서버에 있는 내 연동 정보까지 지워집니다.</p></div>
+</ul></div>
 
-<h2>문의</h2>
-<p>gusansdl@gmail.com · <a href="../privacy/">개인정보처리방침</a></p>
-<footer>마지막 갱신: ${esc(built)} · 이 서비스는 Golden Horn Studios 및 SOOP의 공식 제품이 아닌 개인 팬 모드입니다. MelonLoader(Apache License 2.0)를 사용합니다.</footer>
+<footer>이 서비스는 Golden Horn Studios 및 SOOP의 공식 제품이 아닌 개인 팬 모드입니다. MelonLoader(Apache License 2.0)를 사용합니다.</footer>
 </main></body></html>
 `;
 

@@ -28,6 +28,11 @@ td,th{white-space:nowrap} td:nth-child(6){white-space:normal}
     <input id="label" placeholder="이름(예: 내 채널)"> <button id="add">등록</button>
     <p class="muted">등록하면 게임 연결 토큰(AgentToken)이 한 번만 표시됩니다. 같은 토큰을 모든 게임 모드에서 씁니다.</p>
     <p id="token"></p></section>
+  <section><h2>허용 스트리머 <span class="muted">(SOOP 아이디 화이트리스트)</span></h2>
+    <p class="muted">공용 설치 파일로 설치한 스트리머는 F9로 SOOP 로그인했을 때 아이디가 이 목록에 있어야 후원이 연결됩니다. 없으면 "등록되지 않은 SOOP 계정"으로 막힙니다. 아이디는 방송국 주소(sooplive.co.kr/아이디)의 아이디입니다.</p>
+    <input id="alId" placeholder="SOOP 아이디" style="width:180px"> <input id="alNote" placeholder="메모 (예: 스트리머 이름)" style="width:200px"> <button id="alAdd">등록</button>
+    <p class="muted" id="alMsg"></p>
+    <table><thead><tr><th>SOOP 아이디</th><th>메모</th><th>등록일</th><th>연결 상태</th><th></th></tr></thead><tbody id="allowlist"></tbody></table></section>
   <section><h2>스트리머</h2><div id="streamers"></div></section>
   <section><h2>효과 설정</h2>
     <div class="tools" style="border-top:0;margin-top:0;padding-top:0">
@@ -64,11 +69,17 @@ async function refresh() {
   if (document.activeElement?.id !== 'angelChance') { const st = (await api('GET', '/api/admin/effect-settings')).data.settings || []; const c = st.find(x => x.name === '수호천사')?.values?.chance; $('angelChance').value = c == null ? '' : Math.round(c * 100); }
   $('info').textContent = `SOOP 앱: ${data.soopConfigured ? '설정됨' : '미설정(.env 확인)'} · 인증 주소: ${data.publicBaseUrl} · 지급 대기 ${waiting}건 · 확인 필요 ${check}건`;
   data_streamers = data.streamers;
+  const al = (await api('GET', '/api/admin/allowlist')).data.allowlist || [];
+  $('allowlist').innerHTML = al.map(a => {
+    const who = data.streamers.find(s => s.selfRegistered && s.soopId && s.soopId.toLowerCase() === a.soopId.toLowerCase());
+    const state = who ? (who.approved ? '<span class="pill ok">연결됨</span>' : '<span class="pill off">막힘</span>') : '<span class="pill">아직 로그인 안 함</span>';
+    return `<tr><td><b>${esc(a.soopId)}</b></td><td>${esc(a.note || '')}</td><td>${esc(new Date(a.addedAt).toLocaleDateString('ko-KR'))}</td><td>${state}</td><td><button class="sub" data-alremove="${esc(a.soopId)}">삭제</button></td></tr>`;
+  }).join('') || '<tr><td colspan="5" class="muted">등록된 아이디가 없습니다. 공용 설치 파일로 설치한 스트리머는 모두 막힙니다.</td></tr>';
   $('streamers').innerHTML = data.streamers.map(s => `<div class="card">
     <div class="head">
       <div><div class="name">${esc(s.label || s.nickname || s.soopId || '(새 가입)')}</div><div class="muted">SOOP: ${esc(s.nickname || s.soopId || '-')}</div></div>
-      <div><span class="pill ${s.linkState === 'connected' ? 'ok' : ''}">${LINK[s.linkState]}</span> <span class="pill ${s.online ? 'ok' : ''}">${s.online ? '게임 켜짐 · ' + esc(s.game) : '게임 꺼짐'}</span> <span class="pill ${s.active ? 'ok' : 'off'}">${s.active ? '활성' : '중지됨'}</span>${s.approved ? '' : ' <span class="pill off" title="게임에서 스스로 가입한 연결입니다. 승인 전에는 후원이 반영되지 않습니다">승인 대기</span>'}</div>
-      <div class="acts">${s.approved ? '' : `<button data-approve="${s.id}" title="SOOP 아이디를 확인하고 승인하세요. 승인하면 후원이 게임에 반영됩니다">승인</button> `}<button class="sub" data-toggle="${s.id}" data-active="${!s.active}">${s.active ? '중지' : '재개'}</button> <button class="sub" data-del="${s.id}">삭제</button></div>
+      <div><span class="pill ${s.linkState === 'connected' ? 'ok' : ''}">${LINK[s.linkState]}</span> <span class="pill ${s.online ? 'ok' : ''}">${s.online ? '게임 켜짐 · ' + esc(s.game) : '게임 꺼짐'}</span> <span class="pill ${s.active ? 'ok' : 'off'}">${s.active ? '활성' : '중지됨'}</span>${s.approved ? '' : ' <span class="pill off" title="허용 목록에 없는 SOOP 계정이라 후원이 막혀 있습니다. 승인하면 허용 목록에도 추가됩니다">' + (s.soopId ? '허용 목록에 없음' : 'SOOP 로그인 전') + '</span>'}</div>
+      <div class="acts">${s.approved ? '' : `<button data-approve="${s.id}" title="SOOP 아이디를 확인하고 승인하세요. 허용 목록에 추가되고 후원이 게임에 반영됩니다">승인</button> `}<button class="sub" data-toggle="${s.id}" data-active="${!s.active}">${s.active ? '중지' : '재개'}</button> <button class="sub" data-del="${s.id}">삭제</button></div>
     </div>
     ${linkDiag(s)}
     <div class="tools">
@@ -86,6 +97,12 @@ $('go').onclick = async () => {
   const d = await r.json(); if (!d.ok) { $('msg').textContent = d.error; return; }
   csrf = d.csrf; $('p').value = ''; refresh();
 };
+$('alAdd').onclick = async () => {
+  const r = await api('POST', '/api/admin/allowlist', { soopId: $('alId').value.trim(), note: $('alNote').value.trim() });
+  $('alMsg').textContent = r.data.ok ? `등록했습니다: ${$('alId').value.trim()}` : r.data.error;
+  if (r.data.ok) { $('alId').value = ''; $('alNote').value = ''; }
+  refresh();
+};
 $('add').onclick = async () => {
   const { data } = await api('POST', '/api/admin/streamers', { label: $('label').value });
   $('token').innerHTML = data.ok ? `AgentToken (지금 복사하세요): <code>${esc(data.agentToken)}</code>` : esc(data.error);
@@ -95,6 +112,7 @@ document.addEventListener('click', async e => {
   const t = e.target.dataset;
   if (t.toggle) await api('PATCH', `/api/admin/streamers/${t.toggle}`, { active: t.active === 'true' });
   else if (t.approve) { const who = data_streamers.find(x => x.id === t.approve); if (!who?.soopId && !confirm('아직 SOOP 연동을 하지 않은 연결입니다. 누구인지 확인하지 않고 승인할까요?')) return; const r = await api('POST', `/api/admin/streamers/${t.approve}/approve`, {}); if (!r.data.ok) alert(r.data.error); }
+  else if (t.alremove) { if (!confirm(`${t.alremove} 을(를) 허용 목록에서 뺄까요? 이 아이디로 연결된 스트리머는 바로 후원이 막힙니다.`)) return; const r = await api('DELETE', `/api/admin/allowlist/${encodeURIComponent(t.alremove)}`); if (!r.data.ok) alert(r.data.error); }
   else if (t.del) { if (confirm('삭제하면 SOOP 연동 정보도 모두 지워집니다. 삭제할까요?')) await api('DELETE', `/api/admin/streamers/${t.del}`); }
   else if (t.retry) await api('POST', `/api/admin/jobs/${t.retry}/retry`);
   else if (t.dismiss) await api('POST', `/api/admin/jobs/${t.dismiss}/dismiss`);

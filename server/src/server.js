@@ -49,8 +49,19 @@ export async function createApp(options = {}) {
   const linkCookieSecure = () => publicBaseUrl().startsWith('https://');
 
   const store = await new Store(dataDir).init();
-  // 예전 버전의 '승인 대기' 연결은 모두 승인된 것으로 바꾼다 (관리자 승인 단계를 없앴다).
-  { let n = 0; for (const s of store.data.streamers) if (s.approved === false) { s.approved = true; n++; } if (n) { await store.save(); console.log(`[가입] 승인 대기 연결 ${n}개를 승인 상태로 바꿨습니다.`); } }
+  // 허용 목록(화이트리스트): 운영자가 미리 등록한 SOOP ID만 자동 가입 연결로 후원을 받는다.
+  // 처음 한 번, 지금 승인된 채로 쓰고 있는 스스로 가입한 스트리머를 목록에 넣어서 기존 스트리머가 끊기지 않게 한다.
+  if (!store.data.allowlistSeededV2) {
+    for (const s of store.data.streamers) {
+      if (s.deleted || !s.selfRegistered || s.approved === false) continue;
+      // SOOP 연동을 해제해서 아이디가 없는 기존 연결은 다음 로그인 때 그 아이디를 목록에 넣는다 (/api/link/profile).
+      if (!s.soopId) { s.allowOnNextLogin = true; continue; }
+      if (store.data.allowlist.some(a => a.soopId.toLowerCase() === s.soopId.toLowerCase())) continue;
+      store.data.allowlist.push({ soopId: s.soopId, note: s.nickname || s.label || '', addedAt: nowIso(), addedBy: 'system' });
+    }
+    store.data.allowlistSeededV2 = true;
+    await store.save();
+  }
   const tokenBox = createSecretBox(sessionSecret);
   const rules = new RulesProvider(path.join(configDir, 'rules'));
   const quizzes = new QuizProvider(path.join(configDir, 'quiz'));
@@ -181,6 +192,9 @@ export async function createApp(options = {}) {
   // 승인: 게임에서 스스로 가입한 연결(/api/agent/register)은 관리자가 승인하기 전까지 후원을 반영하지 않는다.
   // 관리자가 직접 등록한 연결과 이 기능 전에 만든 연결은 approved 값이 없으며 승인된 것으로 본다.
   const isApproved = s => s.approved !== false;
+  const isAllowed = soopId => Boolean(soopId) && store.data.allowlist.some(a => a.soopId.toLowerCase() === String(soopId).toLowerCase());
+  // 게임에 알려 주는 승인 상태. SOOP 로그인 전에는 아직 누구인지 모르므로 approved로 둔다 (후원은 SOOP ID 확인 뒤에만 들어온다).
+  const approvalState = s => (!isApproved(s) && s.soopId ? 'pending' : 'approved');
   const publicStreamer = s => ({ id: s.id, label: s.label || null, soopId: s.soopId || null, nickname: s.nickname || null, active: s.active, approved: isApproved(s), selfRegistered: Boolean(s.selfRegistered), createdAt: s.createdAt, linkState: linkState(s), online: isAgentOnline(s), game: s.lastGame || null, lastSeenAt: s.agentSeenAt || null, sdkError: s.sdkError || null , linkSeenAt: s.sdkSeenAt || null, linkError: s.sdkError || null, chatSeen: s.chatSeen ?? null, chatPotato: s.chatPotato ?? null, chatLastAt: s.chatLastAt || null });
   const publicJob = j => ({ id: j.id, streamerId: j.streamerId, game: j.game || null, kind: j.kind, selfGrant: String(j.createdBy || '').startsWith('self:'), count: j.count, effect: j.effect || null, rewards: j.rewards || null, status: j.status, createdAt: j.createdAt, updatedAt: j.updatedAt, attempts: j.attempts, lastError: j.lastError || null });
   const liveStreamers = () => store.data.streamers.filter(s => !s.deleted);
@@ -213,6 +227,7 @@ export async function createApp(options = {}) {
     const label = String(req.body?.label || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40);
     s.approved = true; s.approvedAt = nowIso();
     s.label = label || s.label || s.nickname || s.soopId || '이름 없음';
+    if (s.soopId && !isAllowed(s.soopId)) store.data.allowlist.push({ soopId: s.soopId, note: s.label, addedAt: nowIso(), addedBy: req.auth.user.username });
     pushNotice(s.id, 'success', '관리자 승인 완료! 이제 후원이 게임에 반영됩니다.');
     await store.save(); await store.audit(req.auth.user.username, 'streamer_approved', { streamerId: s.id });
     res.json({ ok: true, streamer: publicStreamer(s) });
@@ -223,6 +238,33 @@ export async function createApp(options = {}) {
     s.active = req.body?.active === true;
     await store.save(); await store.audit(req.auth.user.username, s.active ? 'streamer_enabled' : 'streamer_disabled', { streamerId: s.id });
     res.json({ ok: true, streamer: publicStreamer(s) });
+  });
+  // 허용 목록 관리. soopId = SOOP 아이디(방송국 주소의 아이디), note = 구분용 메모(선택).
+  app.get('/api/admin/allowlist', auth, (_req, res) => res.json({ ok: true, allowlist: store.data.allowlist }));
+  app.post('/api/admin/allowlist', auth, async (req, res) => {
+    const soopId = String(req.body?.soopId || '').trim();
+    const note = String(req.body?.note || '').replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 40);
+    if (!/^[A-Za-z0-9_.-]{2,100}$/.test(soopId)) return fail(res, 400, 'SOOP 아이디가 올바르지 않습니다 (영문·숫자·_·.·-).');
+    if (isAllowed(soopId)) return fail(res, 409, '이미 등록된 SOOP 아이디입니다.');
+    store.data.allowlist.push({ soopId, note, addedAt: nowIso(), addedBy: req.auth.user.username });
+    // 이미 로그인했다가 막혀 있던 연결이 있으면 바로 승인한다.
+    for (const s of liveStreamers()) {
+      if (!s.selfRegistered || isApproved(s) || s.soopId?.toLowerCase() !== soopId.toLowerCase()) continue;
+      s.approved = true; s.approvedAt = nowIso(); s.label = s.label || note || s.nickname || soopId;
+      pushNotice(s.id, 'success', '운영자 등록 완료! 이제 후원이 게임에 반영됩니다.');
+    }
+    await store.save(); await store.audit(req.auth.user.username, 'allowlist_added', { soopId });
+    res.status(201).json({ ok: true, allowlist: store.data.allowlist });
+  });
+  app.delete('/api/admin/allowlist/:soopId', auth, async (req, res) => {
+    const id = String(req.params.soopId || '').toLowerCase();
+    const before = store.data.allowlist.length;
+    store.data.allowlist = store.data.allowlist.filter(a => a.soopId.toLowerCase() !== id);
+    if (store.data.allowlist.length === before) return fail(res, 404, '목록에 없는 SOOP 아이디입니다.');
+    // 그 SOOP 계정으로 스스로 가입한 연결은 바로 막는다.
+    for (const s of liveStreamers()) if (s.selfRegistered && s.soopId?.toLowerCase() === id) s.approved = false;
+    await store.save(); await store.audit(req.auth.user.username, 'allowlist_removed', { soopId: req.params.soopId });
+    res.json({ ok: true, allowlist: store.data.allowlist });
   });
   app.delete('/api/admin/streamers/:id', auth, async (req, res) => {
     const s = liveStreamers().find(x => x.id === req.params.id);
@@ -450,7 +492,7 @@ export async function createApp(options = {}) {
     }
     await store.save();
     const { job, headline, out, config, potatoChat, potatoChatState } = work;
-    res.json({ ok: true, approval: isApproved(s) ? 'approved' : 'pending', job: job && { id: job.id, kind: job.kind, count: job.count, rewards: job.rewards, headline }, notices: out, potatoChat, potatoChatState, link: { loggedIn: Boolean(s.soopAuth?.access), alive: linkState(s) === 'connected', seenAgo: s.sdkSeenAt ? Math.round((Date.now() - Date.parse(s.sdkSeenAt)) / 1000) : null }, publicBaseUrl: publicBaseUrl(), rulesLoaded: Boolean(config), serverTime: nowIso() });
+    res.json({ ok: true, approval: approvalState(s), job: job && { id: job.id, kind: job.kind, count: job.count, rewards: job.rewards, headline }, notices: out, potatoChat, potatoChatState, link: { loggedIn: Boolean(s.soopAuth?.access), alive: linkState(s) === 'connected', seenAgo: s.sdkSeenAt ? Math.round((Date.now() - Date.parse(s.sdkSeenAt)) / 1000) : null }, publicBaseUrl: publicBaseUrl(), rulesLoaded: Boolean(config), serverTime: nowIso() });
   });  app.post('/api/agent/ack', async (req, res) => {
     const s = agentStreamer(req);
     if (!s) return agentFail(req, res);
@@ -513,7 +555,7 @@ export async function createApp(options = {}) {
   });
 
   // 게임에서 스스로 가입: 토큰이 없는 공용 설치 파일로 설치한 모드가 처음 켜질 때 부른다.
-  // 새 게임 연결 토큰을 만들어 준다. 관리자 승인은 없다: 스트리머가 F9로 SOOP 로그인을 하면 바로 후원이 연결된다.
+  // 새 게임 연결 토큰을 만들어 준다. F9로 SOOP 로그인했을 때 그 SOOP ID가 허용 목록에 있으면 바로 후원이 연결되고, 없으면 막힌다.
   // 끄기: .env에 SELF_REGISTER=false. 남용 방지: IP당 1시간에 REGISTER_PER_HOUR(기본 5)회, 승인 대기는 최대 REGISTER_MAX_PENDING(기본 200)개.
   const selfRegisterEnabled = String(env.SELF_REGISTER ?? 'true').toLowerCase() !== 'false';
   const registerPerHour = Math.max(1, Number(env.REGISTER_PER_HOUR) || 5);
@@ -528,10 +570,11 @@ export async function createApp(options = {}) {
     if (liveStreamers().filter(s => !isApproved(s)).length >= registerMaxPending) return fail(res, 503, '승인 대기 중인 가입이 너무 많습니다. 운영자에게 문의하세요.');
     registerHits.set(ip, { count: (fresh ? hit.count : 0) + 1, at: fresh ? hit.at : Date.now() });
     const agentToken = randomToken(32);
-    const s = { id: crypto.randomUUID(), label: null, agentTokenHash: hashToken(agentToken), active: true, approved: true, selfRegistered: true, createdAt: nowIso(), soopId: null, nickname: null };
+    const s = { id: crypto.randomUUID(), label: null, agentTokenHash: hashToken(agentToken), active: true, approved: false, selfRegistered: true, createdAt: nowIso(), soopId: null, nickname: null };
     store.data.streamers.push(s);
     await store.save(); await store.audit('agent', 'streamer_self_registered', { streamerId: s.id });
-    res.status(201).json({ ok: true, agentToken, approval: 'approved' }); // 평문 토큰은 이때 한 번만 준다
+    // 승인은 F9로 SOOP 로그인해서 SOOP ID가 확인되는 순간 허용 목록으로 정한다 (/api/link/profile).
+    res.status(201).json({ ok: true, agentToken, approval: approvalState(s) }); // 평문 토큰은 이때 한 번만 준다
   });
 
   // 게임에서 SOOP 연동 시작: 일회용 로그인 주소와 연결 페이지용 세션 키를 발급한다.
@@ -690,10 +733,20 @@ export async function createApp(options = {}) {
     const taken = liveStreamers().find(x => x.id !== s.id && x.soopId && x.soopId.toLowerCase() === soopId.toLowerCase());
     if (taken) { pushNotice(s.id, 'error', `SOOP 연동 실패: 이 SOOP 계정(${soopId})은 이미 다른 연결에 쓰이고 있습니다.`); return fail(res, 409, '이 SOOP 계정은 이미 다른 연결에 쓰이고 있습니다.'); }
     s.soopId = soopId; if (nickname) s.nickname = nickname; s.verifiedAt = nowIso();
+    // 스스로 가입한 연결은 로그인할 때마다 허용 목록을 확인한다 (목록에서 빼면 다음 로그인부터 막힌다).
+    if (s.selfRegistered) {
+      if (s.allowOnNextLogin) {
+        delete s.allowOnNextLogin;
+        if (!isAllowed(soopId)) store.data.allowlist.push({ soopId, note: s.nickname || s.label || '', addedAt: nowIso(), addedBy: 'system' });
+      }
+      const ok = isAllowed(soopId);
+      if (ok && !isApproved(s)) { s.approved = true; s.approvedAt = nowIso(); s.label = s.label || s.nickname || soopId; }
+      if (!ok) s.approved = false;
+    }
     if (s.successAnnouncedInstance !== req.body.instanceId) {
       s.successAnnouncedInstance = req.body.instanceId;
-      pushNotice(s.id, 'success', isApproved(s) ? `SOOP 연동 성공! ${s.nickname || soopId} 방송의 후원을 받습니다.`
-        : `SOOP 연동 완료 (${s.nickname || soopId}). 관리자 승인을 기다리는 중입니다. 승인되면 후원이 반영됩니다.`);
+      pushNotice(s.id, isApproved(s) ? 'success' : 'error', isApproved(s) ? `SOOP 연동 성공! ${s.nickname || soopId} 방송의 후원을 받습니다.`
+        : `등록되지 않은 SOOP 계정(${soopId})이라 후원을 반영할 수 없습니다. 운영자에게 등록을 요청하세요.`);
     }
     await store.save();
     res.json({ ok: true, soopId, nickname: s.nickname });

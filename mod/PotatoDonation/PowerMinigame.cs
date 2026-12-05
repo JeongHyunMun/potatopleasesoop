@@ -150,6 +150,7 @@ namespace PotatoDonation
 
         public void Tick(Player player)
         {
+            PuzzlePhotos.Tick(); // 바꿔치기한 이전 사진 텍스처를 게임 프레임에서 지운다
             if (!_open) return;
             if (!Locked) { _open = false; return; }
             if (player != null && Vector3.Distance(player.Transform.position, _at) > 8f) { Close(); return; }
@@ -228,6 +229,7 @@ namespace PotatoDonation
                 if (k > 5000) break;
             }
             _moves = 0;
+            _photo = PuzzlePhotos.PickAndLoad(); // 사진이 있으면 사진, 없으면 내장 그림
             _pic = PickPicture();
         }
 
@@ -258,6 +260,7 @@ namespace PotatoDonation
         private static readonly Dictionary<int, Color[]> _pictures = new Dictionary<int, Color[]>();
         private static int _lastPic = -1;
         private int _pic;
+        private string _photo; // 사진 퍼즐이면 사진 파일 경로 (PuzzlePhotos), 내장 그림이면 null
 
         private static int PickPicture()
         {
@@ -663,7 +666,10 @@ namespace PotatoDonation
             const float board = 330f, thumb = 130f, pad = 24f;
             float w = pad * 3 + board + thumb, h = board + 120f;
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
-            Frame(new Rect(x, y, w, h), $"그림 퍼즐: {PictureNames[_pic]}");
+            // 사진이 그리기 직전에 사라졌으면(텍스처가 지워짐) 내장 그림으로 바꾼다.
+            bool photo = _photo != null && PuzzlePhotos.IsCurrent(_photo);
+            if (_photo != null && !photo) { MelonLoader.MelonLogger.Warning("[PotatoDonation] 퍼즐 사진이 사라져서 내장 그림으로 바꿉니다."); _photo = null; }
+            Frame(new Rect(x, y, w, h), $"그림 퍼즐: {(photo ? PuzzlePhotos.NameOf(_photo) : PictureNames[_pic])}");
             Message(new Rect(x, y + 38f, w, 28f), "[방향키 / WASD]로 조각을 밀어서 그림을 맞추세요");
             int n = _size; float cell = board / n;
             int per = Mathf.Max(6, 40 / n), res = per * n; // 조각 하나에 per x per 칸 (4x4면 10x10)
@@ -679,7 +685,7 @@ namespace PotatoDonation
                 int pr = piece / n, pc = piece % n; // 조각의 원래 자리
                 int r = i / n, c = i % n;           // 지금 자리
                 var dst = new Rect(bx + c * cell + 1.5f, by + r * cell + 1.5f, cell - 3f, cell - 3f);
-                if (paint) DrawPicture(pic, res, pc * per, pr * per, per, dst);
+                if (paint) { if (photo) PuzzlePhotos.Draw(dst, pc, pr, n); else DrawPicture(pic, res, pc * per, pr * per, per, dst); }
                 GUI.color = new Color(0f, 0f, 0f, 0.75f);
                 GUI.Label(new Rect(dst.x + 5f, dst.y + 3f, 30f, 22f), (piece + 1).ToString(), _tileNum);
                 GUI.color = Color.white;
@@ -691,7 +697,7 @@ namespace PotatoDonation
             GUI.Label(new Rect(tx, ty, thumb, 22f), "완성 그림", new GUIStyle(_hint) { fontSize = 15 });
             GUI.color = new Color(1f, 0.85f, 0.3f);
             GUI.Label(new Rect(tx, ty + 26f + thumb + 8f, thumb, 24f), $"{_moves}번 움직임", new GUIStyle(_hint) { fontSize = 15 });
-            if (paint) DrawPicture(pic, res, 0, 0, res, new Rect(tx, ty + 26f, thumb, thumb), res % 2 == 0 ? 2 : 1);
+            if (paint) { if (photo) PuzzlePhotos.Draw(new Rect(tx, ty + 26f, thumb, thumb), 0, 0, 1); else DrawPicture(pic, res, 0, 0, res, new Rect(tx, ty + 26f, thumb, thumb), res % 2 == 0 ? 2 : 1); }
         }
 
         private void DrawQuiz()

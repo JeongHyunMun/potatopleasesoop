@@ -7,7 +7,8 @@ import crypto from 'node:crypto';
 //  - history-YYYY-MM-DD.json     : ?꾨즺???묒뾽怨??꾩썝 湲곕줉. 蹂닿? 湲곌컙??吏???좎쭨 ?뚯씪? ??젣?쒕떎.
 // 硫붾え由ъ뿉?쒕뒗 ?덉쟾泥섎읆 data.jobs / data.donations 濡?洹몃?濡??대떎 (誘몄셿猷??묒뾽 + 蹂닿? 湲곌컙 ??湲곕줉).
 // selfGrants: 스트리머가 게임에서 직접 지급(F7)한 기록. 3일 보관 (server.js runRetention).
-const initial = () => ({ version: 1, users: [], streamers: [], jobs: [], donations: [], audit: [], sessions: [], selfGrants: [] });
+// allowlist: 운영자가 등록한 SOOP ID 허용 목록 [{ soopId, note, addedAt, addedBy }]. 스스로 가입한 연결은 이 목록에 있어야 후원을 받는다.
+const initial = () => ({ version: 1, users: [], streamers: [], jobs: [], donations: [], audit: [], sessions: [], selfGrants: [], allowlist: [] });
 const ARCHIVED_KEYS = ['jobs', 'donations'];
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HISTORY_RE = /^history-(\d{4}-\d{2}-\d{2})\.json$/;
